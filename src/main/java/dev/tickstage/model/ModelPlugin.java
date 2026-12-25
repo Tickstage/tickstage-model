@@ -21,6 +21,7 @@ public final class ModelPlugin extends JavaPlugin implements ModelApi, Listener 
     private final Set<DisplayInstance> waiting = new LinkedHashSet<>();
     private boolean capacityChanged;
     private final PackViewers viewers = new PackViewers(this);
+    LinkBridge link;
     HostMask mask;
     dev.tickstage.model.wire.DisplayProtocol displays;
     boolean distanceLod;
@@ -61,6 +62,7 @@ public final class ModelPlugin extends JavaPlugin implements ModelApi, Listener 
                 getLogger().warning("Using world item displays: " + e);
             }
         }
+        link = LinkBridge.connect(this);
         getServer().getPluginManager().registerEvents(viewers, this);
         getServer().getPluginManager().registerEvents(this, this);
         for (World world : Bukkit.getWorlds()) for (var entity : world.getLivingEntities()) restore(entity, null);
@@ -79,7 +81,7 @@ public final class ModelPlugin extends JavaPlugin implements ModelApi, Listener 
                 for (var model : live.values()) {
                     if (model.hostId() == null) continue;
                     model.visible(player, false);
-                    model.visible(player, viewers.loaded(player));
+                    viewers.show(model);
                 }
             }
         }
@@ -100,12 +102,19 @@ public final class ModelPlugin extends JavaPlugin implements ModelApi, Listener 
         blueprints.stop();
         if (http != null) http.close();
         clear();
+        if (link != null) { link.close(); link = null; }
         viewers.clear();
         if (mask != null) { mask.close(); mask = null; }
         catalog = null;
     }
 
     private void clear() { List.copyOf(live.values()).forEach(DisplayInstance::close); }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void damage(org.bukkit.event.entity.EntityDamageEvent event) {
+        var model = byHost.get(event.getEntity().getUniqueId());
+        if (model != null && event.getFinalDamage() > 0) model.damage();
+    }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void death(org.bukkit.event.entity.EntityDeathEvent event) {
@@ -198,7 +207,7 @@ public final class ModelPlugin extends JavaPlugin implements ModelApi, Listener 
 
     void depart(Player player) {
         if (mask != null) mask.quit(player.getUniqueId());
-        for (var instance : live.values()) instance.visible(player, false);
+        for (var instance : live.values()) instance.depart(player);
     }
 
     private void load(CommandSender sender) {

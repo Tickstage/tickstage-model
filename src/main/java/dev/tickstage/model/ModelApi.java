@@ -43,6 +43,8 @@ public interface ModelApi {
         void configure(ClickBox box);
         UUID id();
         boolean valid();
+        /** Move a standalone instance within its loaded world. */
+        default boolean moveTo(Location anchor) { return false; }
         /** Detach and play an outro once. Returns false without changing an unavailable instance. */
         default boolean finish(String animation, int maxTicks) { return false; }
         /** Limit root yaw changes per tick for an attached rig. 180 (default) follows the host directly. */

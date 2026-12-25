@@ -56,8 +56,10 @@ final class PackViewers implements Listener {
 
     // Shared invisibility is only safe when all online players have the pack.
     void show(DisplayInstance model) {
-        boolean shared = !loaded.isEmpty() && loaded.size() == Bukkit.getOnlinePlayers().size();
-        for (Player p : Bukkit.getOnlinePlayers()) {
+        var online = Bukkit.getOnlinePlayers();
+        model.routeNative(online);
+        boolean shared = !model.hasNative() && !loaded.isEmpty() && loaded.size() == online.size();
+        for (Player p : online) {
             model.visible(p, model.hostId() == null || plugin.mask != null ? loaded(p) : shared);
         }
         if (plugin.mask == null) model.maskHost(shared);

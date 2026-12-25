@@ -27,6 +27,21 @@ class ReloadPoseTest {
         assertEquals(0, next.locator("tip").m31());
     }
 
+    @Test void lateNativeViewerGetsOnlyCurrentLayersWithPhaseAndMask() {
+        Pose pose = new Pose(rig("arm", 2));
+        pose.play(0, "walk", true, 3);
+        pose.play(1, "walk", false, 5);
+        pose.play(4, "walk", ModelApi.Mode.HOLD, 7, 0, null);
+        pose.play(5, "walk", true, 8);
+        pose.stop(5, 9, 2);
+        pose.play(7, "walk", ModelApi.Mode.LOOP, 9, 4, "arm");
+        pose.sample(10);
+        var seen = new java.util.ArrayList<String>();
+        pose.replay(10, (layer, clip, mode, fade, root, offset) ->
+            seen.add(layer + "/" + clip + "/" + mode + "/" + fade + "/" + root + "/" + offset));
+        assertEquals(java.util.List.of("0/walk/LOOP/0/null/7", "4/walk/HOLD/0/null/3", "7/walk/LOOP/4/arm/1"), seen);
+    }
+
     @Test void missingMaskNeverWidensToWholeRig() {
         Pose pose = new Pose(rig("wing", 2));
         pose.play(2, "walk", ModelApi.Mode.LOOP, 0, 0, "wing");

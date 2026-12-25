@@ -46,8 +46,23 @@ final class Pose {
     private record Fade(long start, int duration, float[] bias, float[] gain) {}
     private final Fade[] fades = new Fade[8];
     private float[] before;
-    private record Head(String bone, int index, float yawLimit, float pitchLimit) {}
+    record Head(String bone, int index, float yawLimit, float pitchLimit) {}
     private Head head;
+
+    Head head() { return head; }
+
+    interface Playback {
+        void play(int layer, String clip, ModelApi.Mode mode, int fade, String root, long elapsed);
+    }
+
+    // Reconstruct the live layers from the sampled pose, never from a separate command history.
+    void replay(long age, Playback target) {
+        for (int i = 0; i < layers.length; i++) {
+            Layer layer = layers[i];
+            if (layer != null) target.play(i, layer.name, layer.mode,
+                fades[i] == null ? 0 : fades[i].duration, layer.rootName, Math.max(0, age - layer.start));
+        }
+    }
 
     boolean tracking() { return head != null; }
 

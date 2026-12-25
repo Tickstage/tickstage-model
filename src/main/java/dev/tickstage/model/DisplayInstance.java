@@ -22,6 +22,8 @@ final class DisplayInstance implements ModelApi.Instance {
     private boolean masked;
     private final List<ItemDisplay> parts = new ArrayList<>();
     private final Set<UUID> viewers = new HashSet<>();
+    private final Set<UUID> nativeViewers = new HashSet<>();
+    private LinkBridge.Mirror mirror;
     private VirtualRig virtual;
     private Matrix4f[] sent;
     private final Matrix4f scratch = new Matrix4f();
@@ -36,7 +38,23 @@ final class DisplayInstance implements ModelApi.Instance {
     String renderStatus() {
         return "model=" + model + " age=" + age + " interval=" + interval + " frames=" + renderedFrames
             + " melee=" + (melee != null && target != null) + " attacks=" + attacks + " cues=" + cues + " attachments=" + attachments + " scale=" + pose.scale() + " tracking=" + pose.tracking() + " displays=" + size() + " suspended=" + suspended
+            + " native=" + names(nativeViewers) + " pack=" + names(viewers)
             + (virtual == null ? " backend=world" : " backend=virtual shown=" + virtual.audience() + virtual.stats());
+    }
+
+    private static List<String> names(Set<UUID> ids) {
+        return ids.stream().map(Bukkit::getPlayer).filter(Objects::nonNull).map(Player::getName).sorted().toList();
+    }
+
+    private Set<UUID> audience() {
+        if (nativeViewers.isEmpty()) return viewers;
+        var all = new HashSet<>(viewers);
+        all.addAll(nativeViewers);
+        return all;
+    }
+
+    private boolean shown(UUID id) {
+        return nativeViewers.contains(id) || (virtual == null ? viewers.contains(id) : virtual.shown(id));
     }
 
     private int renderInterval(Location at) {
@@ -91,7 +109,7 @@ final class DisplayInstance implements ModelApi.Instance {
         });
         if (!entity.isValid()) throw new IllegalStateException("Interaction spawn cancelled");
         target = entity;
-        for (var viewer : viewers) {
+        for (var viewer : audience()) {
             Player player = Bukkit.getPlayer(viewer);
             if (player != null) player.showEntity(plugin, target);
         }
@@ -116,7 +134,6 @@ final class DisplayInstance implements ModelApi.Instance {
         if (melee == null || entity != target) return;
         event.setCancelled(true);
         if (forwarding || !canUse(entity, player) || !(host instanceof Mob mob)
-                || (virtual != null && !virtual.shown(player.getUniqueId()))
                 || !MeleeBox.reachable(player, mob, entity)) return;
         forwarding = true;
         try {
@@ -144,7 +161,7 @@ final class DisplayInstance implements ModelApi.Instance {
 
     private boolean canUse(Interaction entity, Player player) {
         return !closed && !suspended && entity == target && entity.isValid()
-            && player.getWorld() == entity.getWorld() && viewers.contains(player.getUniqueId())
+            && player.getWorld() == entity.getWorld() && shown(player.getUniqueId())
             && player.canSee(entity) && player.getGameMode() != GameMode.SPECTATOR;
     }
 
@@ -286,7 +303,57 @@ final class DisplayInstance implements ModelApi.Instance {
         if (virtual != null) virtual.hide(p);
     }
 
+    boolean hasNative() { return !nativeViewers.isEmpty(); }
+
+    private void closeMirror() {
+        if (mirror != null) mirror.close();
+        mirror = null;
+    }
+
+    void depart(Player p) {
+        visible(p, false);
+        nativeViewers.remove(p.getUniqueId());
+    }
+
+    // Unpublish the old representation before publishing the new one in either direction.
+    // The Interaction belongs to the instance and remains usable by either audience.
+    void routeNative(Collection<? extends Player> online) {
+        if (closed || suspended || (plugin.link == null && mirror == null && !hasNative())) return;
+        var next = new ArrayList<Player>();
+        try {
+            if (plugin.link != null) {
+                for (Player p : online) {
+                    if (deathOutro && !nativeViewers.contains(p.getUniqueId())) continue;
+                    if (plugin.link.canRender(p, model)) next.add(p);
+                }
+            }
+            if (next.isEmpty()) closeMirror();
+            else {
+                if (mirror == null) mirror = plugin.link.open(host, root, model, pose, age);
+                if (masked) maskHost(false);
+                for (Player p : next) visible(p, false);
+                mirror.viewers(next);
+            }
+        } catch (RuntimeException failure) {
+            plugin.getLogger().warning("Link routing failed for " + model + ": " + failure);
+            closeMirror();
+            next.clear();
+        }
+        var previous = Set.copyOf(nativeViewers);
+        nativeViewers.clear();
+        for (Player p : next) nativeViewers.add(p.getUniqueId());
+        if (target != null) for (Player p : online) {
+            UUID id = p.getUniqueId();
+            if (previous.contains(id) == nativeViewers.contains(id)) continue;
+            if (nativeViewers.contains(id)) p.showEntity(plugin, target);
+            else p.hideEntity(plugin, target);
+        }
+    }
+
+    void damage() { if (mirror != null) mirror.damage(); }
+
     void visible(Player p, boolean ready) {
+        if (nativeViewers.contains(p.getUniqueId())) return;
         if (ready && (suspended || deathOutro)) return;
         nextDistanceCheck = 0;
         UUID viewer = p.getUniqueId();
@@ -320,24 +387,24 @@ final class DisplayInstance implements ModelApi.Instance {
     // Called only after an uncancelled death. Never untrack a living combat target.
     boolean beginDeath(LivingEntity dying, String clip) {
         if (!rig.clips().containsKey(clip)) return false;
-        if (closed || suspended || dying != host || viewers.isEmpty()) return false;
+        if (closed || suspended || dying != host || audience().isEmpty()) return false;
         // Capture the audience before untracking. Neither late joins nor pack changes
         // should put a detached model over a vanilla death already in progress.
-        for (UUID viewer : List.copyOf(viewers)) {
+        for (UUID viewer : List.copyOf(audience())) {
             Player player = Bukkit.getPlayer(viewer);
-            if (player == null) viewers.remove(viewer);
-            else if (!dying.isTrackedBy(player) || (virtual != null && !virtual.shown(viewer))) visible(player, false);
+            if (player == null) { viewers.remove(viewer); nativeViewers.remove(viewer); }
+            else if (!dying.isTrackedBy(player) || !shown(viewer)) depart(player);
         }
-        if (viewers.isEmpty()) return false;
+        if (audience().isEmpty()) return false;
         deathOutro = true;
         if (plugin.mask == null) dying.setVisibleByDefault(false);
         else {
-            for (UUID id : viewers) {
+            for (UUID id : audience()) {
                 Player player = Bukkit.getPlayer(id);
                 if (player != null) player.hideEntity(plugin, dying);
             }
         }
-        return !viewers.isEmpty();
+        return !audience().isEmpty();
     }
 
     boolean finishing() { return outroEnd > 0; }
@@ -361,6 +428,7 @@ final class DisplayInstance implements ModelApi.Instance {
 
     void rebind(Catalog.Rig next) {
         if (next == null || outroEnd > 0) { close(); return; }
+        closeMirror();
         boolean rebuild = next.parts().length != sent.length;
         for (int i = 0; !rebuild && i < sent.length; i++) {
             var old = rig.parts()[i];
@@ -380,7 +448,26 @@ final class DisplayInstance implements ModelApi.Instance {
     }
 
     @Override public boolean trackHead(String bone, float yawLimit, float pitchLimit) {
-        return !closed && hostId != null && pose.trackHead(bone, yawLimit, pitchLimit);
+        if (closed || hostId == null || !pose.trackHead(bone, yawLimit, pitchLimit)) return false;
+        if (mirror != null) mirror.track(pose.head());
+        return true;
+    }
+
+    @Override public boolean moveTo(Location anchor) {
+        if (closed || suspended || hostId != null || finishing() || anchor == null
+                || anchor.getWorld() != root.getWorld() || !anchor.isChunkLoaded()) return false;
+        anchor.checkFinite();
+        Location next = anchor.clone();
+        next.setPitch(0);
+        if (target != null && !target.teleport(next)) return false;
+        for (var part : parts) {
+            if (!part.teleport(next)) { close(); return false; }
+        }
+        root = next;
+        if (virtual != null) virtual.move();
+        if (mirror != null) mirror.move(next);
+        nextDistanceCheck = 0;
+        return true;
     }
 
     @Override public boolean finish(String animation, int maxTicks) {
@@ -403,6 +490,7 @@ final class DisplayInstance implements ModelApi.Instance {
         if (host != null && plugin.mask != null) plugin.mask.release(host, !deathOutro);
         if (virtual != null && host != null) virtual.freezeAudience();
         maskHost(false);
+        closeMirror();
         plugin.detach(this);
         hostId = null;
         host = null;
@@ -480,9 +568,9 @@ final class DisplayInstance implements ModelApi.Instance {
         Location at = cue.locator().isEmpty() ? root : worldPoint(cue.locator());
         if (at == null) return;
         cues++;
-        for (UUID id : viewers) {
+        for (UUID id : audience()) {
             Player player = Bukkit.getPlayer(id);
-            if (player == null || player.getWorld() != root.getWorld() || (virtual != null && !virtual.shown(id))) continue;
+            if (player == null || player.getWorld() != root.getWorld() || !shown(id)) continue;
             if (cue.sound()) player.playSound(at, cue.effect(), .65f, 1.2f);
             else {
                 Particle particle = switch (cue.effect()) {
@@ -497,18 +585,22 @@ final class DisplayInstance implements ModelApi.Instance {
     }
 
     @Override public boolean play(int layer, String animation, ModelApi.Mode mode) {
-        if (layer == COMBAT_LAYER && combat != null) return false;
-        return !closed && outroEnd == 0 && cadence.started(pose.play(layer, animation, mode, age + 1));
+        return play(layer, animation, mode, 0, null);
     }
 
     @Override public boolean play(int layer, String animation, ModelApi.Mode mode, int fadeTicks, String rootBone) {
         if (layer == COMBAT_LAYER && combat != null) return false;
-        return !closed && outroEnd == 0 && cadence.started(pose.play(layer, animation, mode, fadeTicks > 0 ? age : age + 1, fadeTicks, rootBone));
+        if (closed || outroEnd != 0 || !cadence.started(pose.play(layer, animation, mode,
+                fadeTicks > 0 ? age : age + 1, fadeTicks, rootBone))) return false;
+        if (mirror != null) mirror.play(layer, animation, mode, fadeTicks, rootBone, 0);
+        return true;
     }
 
     @Override public void stop(int layer, int fadeTicks) {
-        if (layer == COMBAT_LAYER && combat != null) combat.close();
-        else if (!closed && outroEnd == 0) pose.stop(layer, age, fadeTicks);
+        if (closed || outroEnd != 0 || layer < 0 || layer >= 8 || fadeTicks < 0) return;
+        if (layer == COMBAT_LAYER && combat != null) { combat.close(); return; }
+        pose.stop(layer, age, fadeTicks);
+        if (mirror != null) mirror.stop(layer, fadeTicks);
     }
 
     @Override public void stop(int layer) { stop(layer, 0); }
@@ -531,6 +623,7 @@ final class DisplayInstance implements ModelApi.Instance {
                 // Model ticks before Skill. The admission tick is sample zero.
                 if (!cadence.started(pose.play(COMBAT_LAYER, name, ModelApi.Mode.ONCE, age))) return false;
                 combat = this;
+                if (mirror != null) mirror.play(COMBAT_LAYER, name, ModelApi.Mode.ONCE, 0, null, 0);
                 samplePose();
                 return true;
             }
@@ -539,7 +632,10 @@ final class DisplayInstance implements ModelApi.Instance {
                 used = true;
                 if (combat != this) return;
                 combat = null;
-                if (bound == pose) bound.stop(COMBAT_LAYER);
+                if (bound == pose) {
+                    bound.stop(COMBAT_LAYER);
+                    if (mirror != null) mirror.stop(COMBAT_LAYER, 0);
+                }
             }
         };
     }
@@ -578,6 +674,8 @@ final class DisplayInstance implements ModelApi.Instance {
     }
 
     private void discardParts() {
+        closeMirror();
+        nativeViewers.clear();
         if (host != null && plugin.mask != null) plugin.mask.release(host, !deathOutro);
         maskHost(false);
         for (var viewer : List.copyOf(viewers)) {
