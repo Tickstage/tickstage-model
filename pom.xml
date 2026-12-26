@@ -13,6 +13,12 @@
   </repositories>
   <dependencies>
     <dependency>
+      <groupId>dev.tickstage</groupId>
+      <artifactId>tickstage-link-api</artifactId>
+      <version>0.1.0-SNAPSHOT</version>
+      <scope>provided</scope>
+    </dependency>
+    <dependency>
       <groupId>io.netty</groupId><artifactId>netty-transport</artifactId>
       <version>4.2.7.Final</version><scope>provided</scope>
     </dependency>
