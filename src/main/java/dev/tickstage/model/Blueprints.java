@@ -39,6 +39,7 @@ final class Blueprints {
                     Files.copy(source.resolve(file), output.resolve(file));
             }
             Catalog next = Catalog.load(output);
+            MotionMix.apply(input,next);
             Path packs = Files.createDirectories(root.resolve("packs"));
             Files.move(output.resolve("resources.zip"), packs.resolve(next.sha1() + ".zip"),
                 StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);

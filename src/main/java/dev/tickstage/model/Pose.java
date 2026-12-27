@@ -125,7 +125,7 @@ final class Pose {
         for (int i = 0; i < layers.length; i++) {
             Layer layer = layers[i];
             // Bind by name: bone indices and baked samples can change on reload.
-            if (layer != null && layer.mode == ModelApi.Mode.LOOP
+            if (layer != null && layer.mode != ModelApi.Mode.ONCE
                     && result.play(i, layer.name, layer.mode, layer.start, 0, layer.rootName)) continue;
             if (i == 0 && layer != null) result.play(0, "idle", true, tick);
         }

@@ -1,0 +1,12 @@
+name: ExpeditionBoss
+main: dev.tickstage.expedition.ExpeditionBoss
+version: 1.0.0
+api-version: '1.21.11'
+depend: [TickstageModel, TickstageLink]
+commands:
+  expeditionboss:
+    usage: /expeditionboss <x y z yaw|stop|status|interrupt>
+    permission: expedition.showcase
+permissions:
+  expedition.showcase:
+    default: op
