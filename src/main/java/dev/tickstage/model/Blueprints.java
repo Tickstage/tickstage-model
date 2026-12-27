@@ -52,7 +52,6 @@ final class Blueprints {
             }
             Catalog next = empty ? Catalog.empty(output) : Catalog.load(output);
             MotionMix.apply(input,next);
-            next=PackSounds.append(root.resolve("vanilla"),output.resolve("resources.zip"),next);
             Path packs = Files.createDirectories(root.resolve("packs"));
             Files.move(output.resolve("resources.zip"), packs.resolve(next.sha1() + ".zip"),
                 StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);

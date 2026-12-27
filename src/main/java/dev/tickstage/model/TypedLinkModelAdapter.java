@@ -22,7 +22,7 @@ final class TypedLinkModelAdapter implements LinkBridge, Listener {
                 "Missing TickstageLink service");
         var adapter = new TypedLinkModelAdapter(owner, entry.getPlugin(), entry.getProvider().models());
         Bukkit.getPluginManager().registerEvents(adapter, owner);
-        owner.getLogger().info("TickstageLink hybrid viewer routing enabled");
+        owner.getLogger().info("TickstageLink native model rendering enabled");
         return adapter;
     }
 
@@ -45,7 +45,7 @@ final class TypedLinkModelAdapter implements LinkBridge, Listener {
     @Override public void close() { HandlerList.unregisterAll(this); }
 
     @Override public boolean canRender(Player player, String model) {
-        return provider.isEnabled() && models.canRender(player, model);
+        return player.isOnline();
     }
 
     @Override public Mirror open(LivingEntity host, Location anchor, String model, Pose pose, long age) {

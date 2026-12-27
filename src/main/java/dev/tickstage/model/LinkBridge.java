@@ -10,12 +10,7 @@ import org.bukkit.entity.Player;
 interface LinkBridge {
     static LinkBridge connect(ModelPlugin owner) {
         if (!Bukkit.getPluginManager().isPluginEnabled("TickstageLink")) return null;
-        try {
-            return TypedLinkModelAdapter.connect(owner);
-        } catch (RuntimeException | LinkageError e) {
-            owner.getLogger().warning("TickstageLink unavailable, using pack routing: " + e);
-            return null;
-        }
+        return TypedLinkModelAdapter.connect(owner);
     }
 
     boolean canRender(Player player, String model);
