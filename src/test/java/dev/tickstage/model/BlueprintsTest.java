@@ -10,6 +10,18 @@ import java.util.HexFormat;
 import static org.junit.jupiter.api.Assertions.*;
 
 class BlueprintsTest {
+    @Test void cleanInstallWorksWithoutCompilerOrContent(@TempDir Path root) throws Exception {
+        var loader = new Blueprints(root);
+        var result = loader.load();
+        assertTrue(result.catalog().models().isEmpty());
+        assertEquals(result.catalog().sha1(), loader.load().catalog().sha1());
+        try (var zip = new java.util.zip.ZipFile(result.zip().toFile())) {
+            assertNotNull(zip.getEntry("pack.mcmeta"));
+        }
+        Files.createDirectory(root.resolve("compiled"));
+        assertThrows(IOException.class, loader::load);
+    }
+
     @Test void failedPrecompiledUpdateKeepsPublishedBytes(@TempDir Path root) throws Exception {
         Path dir = Files.createDirectory(root.resolve("compiled"));
         Path zip = Files.writeString(dir.resolve("resources.zip"), "original");
@@ -21,6 +33,10 @@ class BlueprintsTest {
         Blueprints loader = new Blueprints(root);
         var published = loader.load();
         Files.writeString(zip, "incomplete update");
+        assertThrows(IOException.class, loader::load);
+        Files.delete(zip);
+        Files.delete(dir.resolve("models.json"));
+        Files.delete(dir);
         assertThrows(IOException.class, loader::load);
         assertEquals("original", Files.readString(published.zip()));
         assertEquals(hash + ".zip", published.zip().getFileName().toString());

@@ -10,6 +10,7 @@ final class Blueprints {
     private final Path root;
     private Process running;
     private boolean stopped;
+    private boolean populated;
 
     Blueprints(Path root) { this.root = root; }
 
@@ -29,7 +30,18 @@ final class Blueprints {
         Path work = Files.createTempDirectory(root, ".build-");
         try {
             Path output = work.resolve("output");
-            if (build) {
+            boolean empty = !build && !populated && Files.notExists(root.resolve("compiled"));
+            if (empty) {
+                Files.createDirectory(output);
+                try (var zip = new java.util.zip.ZipOutputStream(Files.newOutputStream(output.resolve("resources.zip")))) {
+                    var entry = new java.util.zip.ZipEntry("pack.mcmeta");
+                    entry.setTime(0);
+                    zip.putNextEntry(entry);
+                    zip.write("""
+                            {"pack":{"description":"Tickstage Model","min_format":75,"max_format":75}}
+                            """.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                }
+            } else if (build) {
                 compile(work, input, output);
             } else {
                 // Validate and publish the same bytes. Operators can replace compiled/ at any time.
@@ -38,12 +50,13 @@ final class Blueprints {
                 for (String file : new String[]{"models.json", "resources.zip"})
                     Files.copy(source.resolve(file), output.resolve(file));
             }
-            Catalog next = Catalog.load(output);
+            Catalog next = empty ? Catalog.empty(output) : Catalog.load(output);
             MotionMix.apply(input,next);
             next=PackSounds.append(root.resolve("vanilla"),output.resolve("resources.zip"),next);
             Path packs = Files.createDirectories(root.resolve("packs"));
             Files.move(output.resolve("resources.zip"), packs.resolve(next.sha1() + ".zip"),
                 StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            populated = !empty;
             return new Result(next, packs.resolve(next.sha1() + ".zip"));
         } finally {
             try (var files = Files.walk(work)) {

@@ -52,19 +52,26 @@ record Catalog(int version, String sha1, Map<String, Rig> models) {
             catalog = new Gson().fromJson(reader, Catalog.class);
         }
         if (catalog.version != 2 || catalog.models.isEmpty()) throw new IOException("Unsupported or empty catalog");
+        if (!digest(root).equals(catalog.sha1)) throw new IOException("Resource pack hash mismatch");
+        for (Rig r : catalog.models.values()) validate(r);
+        return catalog;
+    }
+
+    static Catalog empty(Path root) throws IOException {
+        return new Catalog(2, digest(root), Map.of());
+    }
+
+    private static String digest(Path root) throws IOException {
         try {
             var hash = MessageDigest.getInstance("SHA-1");
             try (var in = Files.newInputStream(root.resolve("resources.zip"))) {
                 byte[] buf = new byte[65536];
                 for (int n; (n = in.read(buf)) > 0;) hash.update(buf, 0, n);
             }
-            if (!HexFormat.of().formatHex(hash.digest()).equals(catalog.sha1))
-                throw new IOException("Resource pack hash mismatch");
+            return HexFormat.of().formatHex(hash.digest());
         } catch (NoSuchAlgorithmException impossible) {
             throw new AssertionError(impossible);
         }
-        for (Rig r : catalog.models.values()) validate(r);
-        return catalog;
     }
 
     private static void check(int bone, int count, float[] data, int size) throws IOException {
