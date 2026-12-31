@@ -180,19 +180,29 @@ public final class ModelPlugin extends JavaPlugin implements ModelApi, Listener 
         if (tag == null || (owner != null && !owner.toString().equals(tag))) return;
         DisplayInstance active = byHost.get(host.getUniqueId());
         if (owner == null && active != null && active.id().toString().equals(tag) && !active.suspended()) return;
+        var effect = host.getPotionEffect(PotionEffectType.INVISIBILITY);
+        if (DisplayInstance.ownedMask(effect)) host.removePotionEffect(PotionEffectType.INVISIBILITY);
         if (!host.hasPotionEffect(PotionEffectType.INVISIBILITY)) host.setInvisible(false);
         pdc.remove(ownerKey);
     }
 
     @EventHandler public void unloading(EntitiesUnloadEvent e) {
-        for (var instance : List.copyOf(live.values())) if (instance.in(e.getChunk())) instance.suspend();
+        Set<UUID> leaving = new HashSet<>();
+        for (Entity entity : e.getEntities()) leaving.add(entity.getUniqueId());
+        for (var instance : List.copyOf(live.values())) {
+            if (instance.unload(e.getChunk(), leaving)) viewers.show(instance);
+        }
     }
 
     @EventHandler public void loaded(EntitiesLoadEvent e) {
-        for (Entity entity : e.getEntities()) if (entity instanceof LivingEntity host) restore(host, null);
+        Set<UUID> arriving = new HashSet<>();
+        for (Entity entity : e.getEntities()) if (entity instanceof LivingEntity host) {
+            arriving.add(host.getUniqueId());
+            restore(host, null);
+        }
         if (live.isEmpty()) return;
         for (var instance : live.values()) {
-            if (instance.size() != 0 || !instance.in(e.getChunk())) continue;
+            if (instance.size() != 0 || !(instance.hostId() == null ? instance.in(e.getChunk()) : arriving.contains(instance.hostId()))) continue;
             Bukkit.getScheduler().runTask(this, () -> wake(instance));
         }
     }

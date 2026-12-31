@@ -3,6 +3,8 @@ package dev.tickstage.model;
 import java.util.*;
 import org.bukkit.*;
 import org.bukkit.entity.*;
+import org.bukkit.potion.PotionEffect;
+import org.bukkit.potion.PotionEffectType;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.persistence.PersistentDataType;
 import org.joml.Matrix4f;
@@ -258,6 +260,26 @@ final class DisplayInstance implements ModelApi.Instance {
             && (root.getBlockZ() >> 4) == chunk.getZ();
     }
 
+    boolean unload(Chunk chunk, Set<UUID> leaving) {
+        if (closed || suspended) return false;
+        if (hostId == null) {
+            if (in(chunk)) suspend();
+        } else if (leaving.contains(hostId)) {
+            root = host.getLocation();
+            suspend();
+        } else if (virtual == null && in(chunk) && host.isValid() && host.getWorld() == root.getWorld()) {
+            // Parts are in the old chunk, but the host already moved.
+            root = host.getLocation();
+            root.setPitch(0);
+            if (!in(chunk)) {
+                discardParts();
+                spawnParts();
+                return true;
+            }
+        }
+        return false;
+    }
+
     void suspend() {
         if (closed || suspended) return;
         if (outroEnd > 0 || host != null && (host.isDead() || !host.isPersistent())) { close(); return; }
@@ -384,6 +406,20 @@ final class DisplayInstance implements ModelApi.Instance {
         }
     }
 
+    // A bounded effect expires even after a crash followed by removal of the plugin.
+    private static final int MASK_TICKS = 60;
+    static boolean ownedMask(PotionEffect effect) {
+        return effect != null && effect.getAmplifier() == 0 && effect.getDuration() > 0
+                && effect.getDuration() <= MASK_TICKS && effect.isAmbient()
+                && !effect.hasParticles() && !effect.hasIcon();
+    }
+
+    private void refreshMask() {
+        var other = host.getPotionEffect(PotionEffectType.INVISIBILITY);
+        if (other == null || masked && ownedMask(other))
+            host.addPotionEffect(new PotionEffect(PotionEffectType.INVISIBILITY, MASK_TICKS, 0, true, false, false));
+    }
+
     // Called only after an uncancelled death. Never untrack a living combat target.
     boolean beginDeath(LivingEntity dying, String clip) {
         if (!rig.clips().containsKey(clip)) return false;
@@ -418,8 +454,8 @@ final class DisplayInstance implements ModelApi.Instance {
         }
         if (ready && !closed && !host.isInvisible()) {
             host.getPersistentDataContainer().set(plugin.ownerKey, PersistentDataType.STRING, id.toString());
-            host.setInvisible(true);
             masked = true;
+            refreshMask();
         } else if (!ready && masked) {
             plugin.restore(host, id);
             masked = false;
@@ -518,6 +554,7 @@ final class DisplayInstance implements ModelApi.Instance {
             click = null;
             melee = null;
         }
+        if (host != null && !host.isValid() && !host.isDead() && !root.isChunkLoaded()) { suspend(); return; }
         if (host != null && (!host.isValid() || host.isDead() || host.getWorld() != root.getWorld())) {
             close();
             return;
@@ -532,6 +569,7 @@ final class DisplayInstance implements ModelApi.Instance {
         boolean render = duration > 0;
         if (render) renderedFrames++;
         boolean move = next.distanceSquared(root) > 1e-8 || Math.abs(next.getYaw() - root.getYaw()) > .01;
+        if (masked && age % 20 == 0) refreshMask();
         if (virtual != null && move) virtual.move();
         for (int i = 0; i < sent.length; i++) {
             ItemDisplay d = virtual == null ? parts.get(i) : null;

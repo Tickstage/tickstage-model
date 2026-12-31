@@ -79,6 +79,13 @@ fn skeleton(src: &str, id: &str, assets: &mut BTreeMap<String, Vec<u8>>) -> Resu
     }
     let mut clips = BTreeMap::new();
     for a in &m.animations {
+        if a.blend_weight.uses_life_time()
+            || a.tracks.iter().flat_map(|track| &track.channels)
+                .flat_map(|channel| &channel.keys)
+                .any(|key| key.pre.iter().chain(key.post.iter().flatten()).any(|expr| expr.uses_life_time()))
+        {
+            eprintln!("warning: {} uses query.life_time, baked clips restart time on each loop", a.name);
+        }
         let frames = (a.length * 20.).round() as usize;
         let period = (((a.length + a.loop_delay) * 20.).round() as usize).max(1);
         let contexts: Vec<_> = (0..=frames)
